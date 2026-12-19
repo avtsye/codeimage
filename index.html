@@ -54,12 +54,49 @@ function canvasCode(data){return '<!doctype html>\n<html lang="he"><meta charset
 function cssCode(data,name){return '<!doctype html>\n<html lang="he"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(name)+'</title><style>html,body{margin:0;min-height:100%;background:#111} .image{width:100%;min-height:100vh;background-image:url("'+data+'");background-position:center;background-repeat:no-repeat;background-size:contain}</style><div class="image" role="img" aria-label="'+esc(name)+'"></div></html>'}
 function quantize(r,g,b,n){const levels=Math.max(2,Math.ceil(Math.cbrt(n)));const q=v=>Math.round(v/255*(levels-1));return [q(r),q(g),q(b)].join(",")}
 function colorHex(key){const a=key.split(",").map(Number),levels=Math.max(2,Math.ceil(Math.cbrt(Number($("colors").value))));return "#"+a.map(v=>Math.round(v/(levels-1)*255).toString(16).padStart(2,"0")).join("")}
-function vectorize(image){const max=Number($("maxDim").value),scale=Math.min(1,max/Math.max(image.naturalWidth,image.naturalHeight));const w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale));const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(image,0,0,w,h);const pixels=x.getImageData(0,0,w,h).data;const n=Number($("colors").value),bg=$("background").value,grid=new Array(w*h),keys=new Set();
-for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){const i=(y*w+xx)*4,a=pixels[i+3];if(a<32&&bg==="original"){grid[y*w+xx]=null;continue}let r=pixels[i],g=pixels[i+1],b=pixels[i+2];if(bg==="white"&&a<255){r=r*a/255+255*(1-a/255);g=g*a/255+255*(1-a/255);b=b*a/255+255*(1-a/255)}if(bg==="black"&&a<255){r=r*a/255;g=g*a/255;b=b*a/255}const k=quantize(r,g,b,n);grid[y*w+xx]=k;keys.add(k)}
-const paths=[];const dirs=[{dx:1,dy:0,edge:(xx,yy)=>[xx,yy,xx+1,yy]},{dx:0,dy:1,edge:(xx,yy)=>[xx+1,yy,xx+1,yy+1]},{dx:-1,dy:0,edge:(xx,yy)=>[xx+1,yy+1,xx,yy+1]},{dx:0,dy:-1,edge:(xx,yy)=>[xx,yy+1,xx,yy]}];
-for(const key of keys){const edges=new Map();for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){if(grid[yy*w+xx]!==key)continue;for(let d=0;d<4;d++){const nx=xx+dirs[d].dx,ny=yy+dirs[d].dy;if(nx>=0&&nx<w&&ny>=0&&ny<h&&grid[ny*w+nx]===key)continue;const e=dirs[d].edge(xx,yy),start=e[0]+","+e[1],end=e[2]+","+e[3];if(!edges.has(start))edges.set(start,[]);edges.get(start).push(end)}}
-while(edges.size){const first=edges.entries().next().value;if(!first)break;const start=first[0];let cur=start,points=[],guard=0;do{const list=edges.get(cur);if(!list||!list.length)break;const next=list.pop();if(!list.length)edges.delete(cur);const xy=cur.split(",").map(Number);points.push(xy);cur=next;guard++}while(cur!==start&&guard<w*h*4+10);if(points.length>=3){const tolerance=Number($("detail").value)<4?2:1;let reduced=points;if(tolerance>1)reduced=points.filter((p,i)=>i===0||i===points.length-1||p[0]!==points[i-1][0]&&p[1]!==points[i-1][1]);let d="M"+reduced.map(p=>p[0]+" "+p[1]).join("L")+"Z";paths.push('<path fill="'+colorHex(key)+'" d="'+d+'"/>')}}}
-const body=paths.join($("optimize").checked?"":"\n");return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+" "+h+'" width="'+image.naturalWidth+'" height="'+image.naturalHeight+'" role="img" aria-label="Vectorized image">\n'+body+'\n</svg>'}
+function vectorize(image){
+const max=Number($("maxDim").value),scale=Math.min(1,max/Math.max(image.naturalWidth,image.naturalHeight)),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale));
+const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(image,0,0,w,h);
+const pixels=ctx.getImageData(0,0,w,h).data,n=Number($("colors").value),bg=$("background").value,grid=new Array(w*h),keys=new Set();
+for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){
+const i=(y*w+xx)*4,a=pixels[i+3];
+if(a<32&&bg==="original"){grid[y*w+xx]=null;continue}
+let r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+if(bg==="white"&&a<255){r=r*a/255+255*(1-a/255);g=g*a/255+255*(1-a/255);b=b*a/255+255*(1-a/255)}
+if(bg==="black"&&a<255){r=r*a/255;g=g*a/255;b=b*a/255}
+const k=quantize(r,g,b,n);grid[y*w+xx]=k;keys.add(k)
+}
+const paths=[],dirs=[{dx:1,dy:0,edge:(xx,yy)=>[xx,yy,xx+1,yy]},{dx:0,dy:1,edge:(xx,yy)=>[xx+1,yy,xx+1,yy+1]},{dx:-1,dy:0,edge:(xx,yy)=>[xx+1,yy+1,xx,yy+1]},{dx:0,dy:-1,edge:(xx,yy)=>[xx,yy+1,xx,yy]}];
+const detail=Number($("detail").value),smooth=detail<=7;
+function pathFrom(points){
+let pts=points;
+if(detail<=3&&points.length>10){const keep=[];for(let i=0;i<points.length;i++){const a=points[(i+points.length-1)%points.length],b=points[i],d=points[(i+1)%points.length];const cross=(b[0]-a[0])*(d[1]-b[1])-(b[1]-a[1])*(d[0]-b[0]);if(Math.abs(cross)>0)keep.push(b)}if(keep.length>=3)pts=keep}
+if(pts.length<3)return "";
+if(!smooth||pts.length<5)return "M"+pts.map(p=>p[0]+" "+p[1]).join("L")+"Z";
+const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2],first=mid(pts[pts.length-1],pts[0]);let d="M"+first[0]+" "+first[1];
+for(let i=0;i<pts.length;i++){const p=pts[i],next=pts[(i+1)%pts.length],m=mid(p,next);d+="Q"+p[0]+" "+p[1]+" "+m[0]+" "+m[1]}
+return d+"Z"
+}
+for(const key of keys){
+const edges=new Map();
+for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
+if(grid[yy*w+xx]!==key)continue;
+for(let d=0;d<4;d++){
+const nx=xx+dirs[d].dx,ny=yy+dirs[d].dy;
+if(nx>=0&&nx<w&&ny>=0&&ny<h&&grid[ny*w+nx]===key)continue;
+const e=dirs[d].edge(xx,yy),a=e[0]+","+e[1],b=e[2]+","+e[3];
+if(!edges.has(a))edges.set(a,[]);edges.get(a).push(b)
+}}
+while(edges.size){
+const firstEdge=edges.entries().next().value;if(!firstEdge)break;
+const start=firstEdge[0];let cur=start,points=[],guard=0;
+do{const list=edges.get(cur);if(!list||!list.length)break;const next=list.pop();if(!list.length)edges.delete(cur);points.push(cur.split(",").map(Number));cur=next;guard++}while(cur!==start&&guard<w*h*4+10);
+if(cur===start&&points.length>=3){const d=pathFrom(points);if(d)paths.push('<path fill="'+colorHex(key)+'" d="'+d+'"/>')}
+}}
+const body=paths.join($("optimize").checked?"":"\n");
+return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+" "+h+'" width="'+image.naturalWidth+'" height="'+image.naturalHeight+'" role="img" aria-label="Vectorized image"><title>Vectorized image</title>\n'+body+'\n</svg>'
+}
 async function makeCode(file){const data=await imageData(file);const fmt=state.format;if(fmt==="data")return dataUriHtml(data,file.name);if(fmt==="svg-image")return embeddedSvg(data,file.name);if(fmt==="css")return cssCode(data,file.name);if(fmt==="canvas")return canvasCode(data);const im=await loadImage(data);return vectorize(im)}
 function showPreview(){const stage=$("resultStage");if(!state.code){stage.innerHTML='<span class="stage-label">תוצאה</span><div class="empty">לא נוצרה תוצאה עדיין</div>';return}const blob=new Blob([state.code],{type:"text/html"});const url=URL.createObjectURL(blob);stage.innerHTML='<span class="stage-label">תוצאה</span><iframe sandbox="allow-scripts" title="תצוגה מקדימה"></iframe>';stage.querySelector("iframe").src=url;setTimeout(()=>URL.revokeObjectURL(url),30000)}
 async function convertCurrent(){const f=activeFile();if(!f){setStatus("יש לבחור תמונה תחילה.");return}try{$("convert").disabled=true;setStatus("ממיר את "+f.name+"…",12);state.format=$("format").value;const code=await makeCode(f.file);state.code=code;state.originalCode=code;state.results[state.active]={code,format:state.format,name:f.name};$("code").value=code;$("codeInfo").textContent=code.length.toLocaleString()+" תווים · "+new Blob([code]).size.toLocaleString()+" בתים";showPreview();setStatus("ההמרה הסתיימה בהצלחה.",100)}catch(e){console.error(e);setStatus("שגיאה בהמרה: "+e.message)}finally{$("convert").disabled=false}}
